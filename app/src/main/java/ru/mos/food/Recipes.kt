@@ -1,0 +1,35 @@
+package ru.mos.food
+
+import kotlin.math.roundToInt
+
+// Values per 100 g, in the order kcal, protein, fat, carbohydrate.
+data class Nutrition(val kcal: Double, val protein: Double, val fat: Double, val carbs: Double) {
+    operator fun times(n: Double) = Nutrition(kcal*n, protein*n, fat*n, carbs*n)
+    operator fun plus(v: Nutrition) = Nutrition(kcal+v.kcal, protein+v.protein, fat+v.fat, carbs+v.carbs)
+    fun summary() = "${kcal.roundToInt()} ккал   ·   Б ${protein.roundToInt()}   Ж ${fat.roundToInt()}   У ${carbs.roundToInt()} г"
+    companion object { val zero = Nutrition(0.0, 0.0, 0.0, 0.0) }
+}
+
+data class Ingredient(val name: String, val grams: Int, val per100: Nutrition)
+data class Recipe(val id: Int, val title: String, val category: String, val minutes: Int,
+                  val ingredients: List<Ingredient>, val steps: List<String>) {
+    val portion = ingredients.fold(Nutrition.zero) { sum, i -> sum + i.per100 * (i.grams / 100.0) }
+}
+
+private val egg = Ingredient("Яйцо", 100, Nutrition(143.0, 12.6, 9.5, 0.7))
+private val tomato = Ingredient("Помидор", 100, Nutrition(18.0, 0.9, 0.2, 3.9))
+private val milk = Ingredient("Молоко", 150, Nutrition(52.0, 2.8, 2.5, 4.7))
+private val oats = Ingredient("Овсяные хлопья", 45, Nutrition(370.0, 13.0, 7.0, 62.0))
+private val apple = Ingredient("Яблоко", 80, Nutrition(52.0, 0.3, 0.2, 14.0))
+private val cheese = Ingredient("Фета", 45, Nutrition(265.0, 14.0, 21.0, 4.0))
+private val cucumber = Ingredient("Огурец", 100, Nutrition(15.0, 0.7, 0.1, 3.6))
+val recipes = listOf(
+    Recipe(1, "Овсянка с яблоком", "Завтрак", 12, listOf(oats, milk, apple),
+        listOf("Нагрейте молоко, всыпьте хлопья и варите до мягкости.", "Нарежьте яблоко и добавьте в кашу.")),
+    Recipe(2, "Омлет с томатами", "Завтрак", 15, listOf(egg, tomato, milk.copy(grams=30)),
+        listOf("Нарежьте помидор и прогрейте на антипригарной сковороде.", "Взбейте яйца с молоком, залейте томаты и готовьте под крышкой до готовности.")),
+    Recipe(3, "Салат с фетой", "Салаты", 8, listOf(tomato, cucumber, cheese),
+        listOf("Нарежьте овощи крупными кусочками.", "Добавьте раскрошенную фету и перемешайте.")),
+    Recipe(4, "Яблочный салат с огурцом", "Салаты", 5, listOf(apple, cucumber),
+        listOf("Тонко нарежьте яблоко и огурец.", "Перемешайте и сразу подавайте."))
+)
