@@ -12,6 +12,7 @@ data class Nutrition(val kcal: Double, val protein: Double, val fat: Double, val
 
 data class Ingredient(val name: String, val grams: Int, val per100: Nutrition)
 data class Recipe(val id: Int, val title: String, val category: String, val minutes: Int,
+                  val description: String, val image: Int,
                   val ingredients: List<Ingredient>, val steps: List<String>) {
     val portion = ingredients.fold(Nutrition.zero) { sum, i -> sum + i.per100 * (i.grams / 100.0) }
 }
@@ -24,12 +25,16 @@ private val apple = Ingredient("Яблоко", 80, Nutrition(52.0, 0.3, 0.2, 14.
 private val cheese = Ingredient("Фета", 45, Nutrition(265.0, 14.0, 21.0, 4.0))
 private val cucumber = Ingredient("Огурец", 100, Nutrition(15.0, 0.7, 0.1, 3.6))
 val recipes = listOf(
-    Recipe(1, "Овсянка с яблоком", "Завтрак", 12, listOf(oats, milk, apple),
+    Recipe(1, "Овсянка с яблоком", "Завтрак", 12,
+        "Молочная овсяная каша с кусочками свежего яблока.", R.drawable.oatmeal, listOf(oats, milk, apple),
         listOf("Нагрейте молоко, всыпьте хлопья и варите до мягкости.", "Нарежьте яблоко и добавьте в кашу.")),
-    Recipe(2, "Омлет с томатами", "Завтрак", 15, listOf(egg, tomato, milk.copy(grams=30)),
+    Recipe(2, "Омлет с томатами", "Завтрак", 15,
+        "Мягкий омлет на молоке с тёплыми томатами.", R.drawable.omelet, listOf(egg, tomato, milk.copy(grams=30)),
         listOf("Нарежьте помидор и прогрейте на антипригарной сковороде.", "Взбейте яйца с молоком, залейте томаты и готовьте под крышкой до готовности.")),
-    Recipe(3, "Салат с фетой", "Салаты", 8, listOf(tomato, cucumber, cheese),
+    Recipe(3, "Салат с фетой", "Салаты", 8,
+        "Свежие овощи с солоноватой фетой.", R.drawable.feta, listOf(tomato, cucumber, cheese),
         listOf("Нарежьте овощи крупными кусочками.", "Добавьте раскрошенную фету и перемешайте.")),
-    Recipe(4, "Яблочный салат с огурцом", "Салаты", 5, listOf(apple, cucumber),
+    Recipe(4, "Яблочный салат с огурцом", "Салаты", 5,
+        "Хрустящие ломтики яблока и огурца для лёгкого перекуса.", R.drawable.apple_salad, listOf(apple, cucumber),
         listOf("Тонко нарежьте яблоко и огурец.", "Перемешайте и сразу подавайте."))
 )

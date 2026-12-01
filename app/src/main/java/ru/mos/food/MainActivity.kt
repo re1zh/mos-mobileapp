@@ -3,7 +3,16 @@ package ru.mos.food
 import android.app.DatePickerDialog
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import androidx.compose.foundation.Image
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -38,43 +47,45 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun FoodApp(db: DiaryDb) {
-    var page by rememberSaveable { mutableStateOf("Каталог") }
-    var selected by rememberSaveable { mutableStateOf<Int?>(null) }
-    var query by rememberSaveable { mutableStateOf("") }
-    var category by rememberSaveable { mutableStateOf("Все") }
+    val nav = rememberNavController()
+    val current by nav.currentBackStackEntryAsState()
+    val sections = listOf("catalog" to "Каталог", "favorites" to "Избранное", "diary" to "Дневник")
     var day by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
     var favorites by remember { mutableStateOf(db.favorites()) }
     var revision by remember { mutableIntStateOf(0) }
-    val recipe = recipes.find { it.id == selected }
-    BackHandler(recipe != null || page != "Каталог") {
-        if (selected != null) selected = null else page = "Каталог"
+
+    fun openSection(route: String) {
+        nav.navigate(route) {
+            popUpTo("catalog")
+            launchSingleTop = true
+        }
     }
+
     Scaffold(bottomBar = {
-        if (recipe == null) Row(Modifier.fillMaxWidth().navigationBarsPadding(),
-            horizontalArrangement = Arrangement.SpaceEvenly) {
-            for (name in listOf("Каталог", "Избранное", "Дневник")) {
-                if (page == name) FilledTonalButton(onClick = {}) { Text(name) }
-                else TextButton(onClick = { page = name }) { Text(name) }
+        if (sections.any { it.first == current?.destination?.route }) {
+            Row(Modifier.fillMaxWidth().navigationBarsPadding(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                sections.forEach { (route, label) ->
+                    if (route == current?.destination?.route) FilledTonalButton(onClick = {}) { Text(label) }
+                    else TextButton(onClick = { openSection(route) }) { Text(label) }
+                }
             }
         }
     }) { inset ->
-        Column(Modifier.fillMaxSize().padding(inset).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (recipe != null) {
-                TextButton(onClick = { selected = null }) { Text("‹  Назад") }
-                Detail(recipe, recipe.id in favorites, onFavorite = {
-                    db.setFavorite(recipe.id, recipe.id !in favorites)
-                    favorites = db.favorites()
-                }, onAdd = { date, entry ->
-                    db.add(date, entry)
-                    day = date
-                    revision++
-                    selected = null
-                    page = "Дневник"
-                })
-            } else {
-                Heading(if (page == "Каталог") "Книга рецептов" else page)
-                if (page == "Дневник") {
+        val screen = Modifier.fillMaxSize().padding(horizontal = 16.dp)
+        NavHost(nav, startDestination = "catalog", modifier = Modifier.padding(inset)) {
+            composable("catalog") {
+                CatalogScreen(screen, onOpen = { nav.navigate("recipe/$it") })
+            }
+            composable("favorites") {
+                Column(screen, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Heading("Избранное")
+                    if (favorites.isEmpty()) Text("Сохраните рецепт из его карточки.")
+                    RecipeList(recipes.filter { it.id in favorites }) { nav.navigate("recipe/$it") }
+                }
+            }
+            composable("diary") {
+                Column(screen, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Heading("Дневник")
                     DateButton(day) { day = it }
                     val entries = remember(day, revision) { db.entries(day) }
                     val total = entries.fold(Nutrition.zero) { sum, e ->
@@ -89,34 +100,66 @@ private fun FoodApp(db: DiaryDb) {
                             Text("${e.meal} · ${e.portions} порц. · ${(dish.portion * e.portions.toDouble()).summary()}")
                         })
                     } }
-                } else {
-                    val catalog = page == "Каталог"
-                    if (catalog) {
-                        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
-                            label = { Text("Блюдо или ингредиент") }, singleLine = true)
-                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            for (c in listOf("Все") + recipes.map { it.category }.distinct()) {
-                                FilterChip(category == c, { category = c }, { Text(c) })
-                            }
-                        }
-                    }
-                    val visible = recipes.filter { r ->
-                        if (!catalog) r.id in favorites else
-                            (category == "Все" || category == r.category) &&
-                            (r.title.contains(query.trim(), true) || r.ingredients.any { it.name.contains(query.trim(), true) })
-                    }
-                    if (visible.isEmpty()) Text(if (catalog) "Подходящих рецептов нет." else "Сохраните рецепт из его карточки.")
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(visible, key = { it.id }) { r ->
-                            OutlinedCard(onClick = { selected = r.id }, modifier = Modifier.fillMaxWidth()) {
-                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(r.category, color = MaterialTheme.colorScheme.primary)
-                                    Text(r.title, style = MaterialTheme.typography.titleLarge)
-                                    Text("${r.minutes} мин · ${Math.round(r.portion.kcal)} ккал / порция")
-                                }
-                            }
-                        }
-                    }
+                }
+            }
+            composable("recipe/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) { entry ->
+                val recipe = recipes.first { it.id == entry.arguments?.getInt("id") }
+                Column(screen) {
+                    TextButton(onClick = { nav.popBackStack() }) { Text("‹  Назад") }
+                    Detail(recipe, recipe.id in favorites, onFavorite = {
+                        db.setFavorite(recipe.id, recipe.id !in favorites)
+                        favorites = db.favorites()
+                    }, onAdd = { date, record ->
+                        db.add(date, record)
+                        day = date
+                        revision++
+                        openSection("diary")
+                    })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CatalogScreen(modifier: Modifier, onOpen: (Int) -> Unit) {
+    var query by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf("Все") }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Heading(stringResource(R.string.app_name))
+        OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
+            label = { Text("Блюдо или ингредиент") }, singleLine = true)
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            for (c in listOf("Все") + recipes.map { it.category }.distinct()) {
+                FilterChip(category == c, { category = c }, { Text(c) })
+            }
+        }
+        val visible = recipes.filter { r ->
+            (category == "Все" || category == r.category) &&
+                (r.title.contains(query.trim(), true) || r.ingredients.any { it.name.contains(query.trim(), true) })
+        }
+        if (visible.isEmpty()) Text("Подходящих рецептов нет.")
+        RecipeList(visible, onOpen)
+    }
+}
+
+@Composable
+private fun RecipeImage(recipe: Recipe) {
+    Image(painterResource(recipe.image), contentDescription = null,
+        modifier = Modifier.fillMaxWidth().aspectRatio(2f), contentScale = ContentScale.Crop)
+}
+
+@Composable
+private fun RecipeList(items: List<Recipe>, onOpen: (Int) -> Unit) {
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+        items(items, key = { it.id }) { recipe ->
+            OutlinedCard(onClick = { onOpen(recipe.id) }, modifier = Modifier.fillMaxWidth()) {
+                RecipeImage(recipe)
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(recipe.category, color = MaterialTheme.colorScheme.primary)
+                    Text(recipe.title, style = MaterialTheme.typography.titleLarge)
+                    Text(recipe.description)
+                    Text("${recipe.minutes} мин · ${Math.round(recipe.portion.kcal)} ккал / порция")
                 }
             }
         }
@@ -136,7 +179,9 @@ private fun Detail(r: Recipe, favorite: Boolean, onFavorite: () -> Unit, onAdd: 
     var date by rememberSaveable(r.id) { mutableStateOf(LocalDate.now().toString()) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        RecipeImage(r)
         Heading(r.title)
+        Text(r.description)
         Text("${r.category} · ${r.minutes} минут")
         OutlinedButton(onClick = onFavorite) { Text(if (favorite) "Удалить из избранного" else "В избранное") }
         Row(verticalAlignment = Alignment.CenterVertically) {
