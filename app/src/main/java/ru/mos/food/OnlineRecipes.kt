@@ -43,7 +43,9 @@ private fun JSONObject.toRecipe() = OnlineRecipe(
 )
 
 private suspend fun request(path: String) = withContext(Dispatchers.IO) {
-    readUrl("https://dummyjson.com/recipes$path") { JSONObject(it.bufferedReader().readText()) }
+    readUrl("https://dummyjson.com/recipes$path") {
+        JSONObject(it.bufferedReader().readText())
+    }
 }
 
 internal suspend fun fetchRecipe(id: Int) = request("/$id").toRecipe()
@@ -68,12 +70,12 @@ internal class OnlineCatalogModel : ViewModel() {
         load(0)
     }
 
-    fun nextPage() {
-        if (!state.loading && state.error == null) state.next?.let(::load)
-    }
-
     fun retry() {
         if (!state.loading) load(state.failedOffset)
+    }
+
+    fun nextPage() {
+        if (!state.loading && state.error == null) state.next?.let(::load)
     }
 
     private fun load(offset: Int) {
@@ -82,11 +84,15 @@ internal class OnlineCatalogModel : ViewModel() {
             try {
                 val json = request("?limit=10&skip=$offset")
                 val rows = json.getJSONArray("recipes")
-                val page = List(rows.length()) { rows.getJSONObject(it).toRecipe() }
+                val page = List(rows.length()) {
+                    rows.getJSONObject(it).toRecipe()
+                }
                 val end = offset + page.size
                 val combined = if (offset == 0) page else state.recipes + page
-                state = RecipePageState(combined.distinctBy { it.id },
-                    end.takeIf { page.isNotEmpty() && end < json.getInt("total") })
+                state = RecipePageState(
+                    combined.distinctBy { it.id },
+                    end.takeIf { page.isNotEmpty() && end < json.getInt("total") }
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

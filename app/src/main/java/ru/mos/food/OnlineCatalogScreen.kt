@@ -49,10 +49,13 @@ internal fun OnlineCatalog(model: OnlineCatalogModel, onOpen: (Int) -> Unit) {
         Text("Рецепты DummyJSON", style = MaterialTheme.typography.titleMedium)
         TextButton(onClick = model::refresh, enabled = !state.loading) { Text("Обновить") }
     }
-    if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (state.loading)
+        LinearProgressIndicator(Modifier.fillMaxWidth())
     if (state.error != null) {
         Text(state.error)
-        OutlinedButton(onClick = model::retry) { Text("Повторить") }
+        OutlinedButton(onClick = model::retry) {
+            Text("Повторить")
+        }
     } else if (!state.loading && state.recipes.isEmpty()) {
         Text("Сервер вернул пустой каталог.")
     }
