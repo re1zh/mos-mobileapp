@@ -2,6 +2,9 @@ package ru.mos.food
 
 import android.app.DatePickerDialog
 import android.os.Bundle
+import android.util.Log
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavController
 import androidx.activity.ComponentActivity
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -32,22 +35,73 @@ import androidx.compose.ui.unit.dp
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
+private const val LAB_TAG = "FoodLifecycle"
+
 class MainActivity : ComponentActivity() {
     private val db by lazy { DiaryDb(this) }
+    private val instanceId = Integer.toHexString(System.identityHashCode(this))
+
+    private fun logActivity(event: String) {
+        Log.d(LAB_TAG, "MainActivity@$instanceId $event")
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        logActivity("onCreate restored=${savedInstanceState != null}")
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF246449),
                 surface = Color(0xFFFFFBF4), background = Color(0xFFFFFBF4),
                 secondaryContainer = Color(0xFFDCECD8))) { FoodApp(db) }
         }
     }
-    override fun onDestroy() { db.close(); super.onDestroy() }
+
+    override fun onStart() {
+        super.onStart()
+        logActivity("onStart")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        logActivity("onResume")
+    }
+
+    override fun onPause() {
+        super.onPause()
+        logActivity("onPause")
+    }
+
+    override fun onStop() {
+        super.onStop()
+        logActivity("onStop")
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+        logActivity("onRestart")
+    }
+
+    override fun onDestroy() {
+        logActivity("onDestroy changingConfig=$isChangingConfigurations")
+        db.close()
+        super.onDestroy()
+    }
 }
 
 @Composable
 private fun FoodApp(db: DiaryDb) {
+    val online: OnlineCatalogModel = viewModel()
     val nav = rememberNavController()
+    DisposableEffect(nav) {
+        val listener = NavController.OnDestinationChangedListener { _, destination, args ->
+            val route = when (destination.route) {
+                "recipe/{id}" -> "recipe/${args?.getInt("id")}"
+                else -> destination.route
+            }
+            Log.d(LAB_TAG, "Destination $route")
+        }
+        nav.addOnDestinationChangedListener(listener)
+        onDispose { nav.removeOnDestinationChangedListener(listener) }
+    }
     val current by nav.currentBackStackEntryAsState()
     val sections = listOf("catalog" to "Каталог", "favorites" to "Избранное", "diary" to "Дневник")
     var day by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
@@ -74,7 +128,20 @@ private fun FoodApp(db: DiaryDb) {
         val screen = Modifier.fillMaxSize().padding(horizontal = 16.dp)
         NavHost(nav, startDestination = "catalog", modifier = Modifier.padding(inset)) {
             composable("catalog") {
-                CatalogScreen(screen, onOpen = { nav.navigate("recipe/$it") })
+                var local by rememberSaveable { mutableStateOf(false) }
+                Column(screen, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Heading(stringResource(R.string.app_name))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(!local, { local = false }, { Text("Онлайн") })
+                        FilterChip(local, { local = true }, { Text("На устройстве") })
+                    }
+                    if (local) CatalogScreen(Modifier.fillMaxWidth()) { nav.navigate("recipe/$it") }
+                    else OnlineCatalog(online) { nav.navigate("online/$it") }
+                }
+            }
+            composable("online/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) { entry ->
+                val id = requireNotNull(entry.arguments).getInt("id")
+                OnlineDetail(id, online.state.recipes.find { it.id == id }) { nav.popBackStack() }
             }
             composable("favorites") {
                 Column(screen, verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -126,7 +193,6 @@ private fun CatalogScreen(modifier: Modifier, onOpen: (Int) -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf("Все") }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Heading(stringResource(R.string.app_name))
         OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(),
             label = { Text("Блюдо или ингредиент") }, singleLine = true)
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -175,6 +241,10 @@ private fun Heading(title: String) {
 @Composable
 private fun Detail(r: Recipe, favorite: Boolean, onFavorite: () -> Unit, onAdd: (String, Entry) -> Unit) {
     var count by rememberSaveable(r.id) { mutableIntStateOf(1) }
+    val portionsShown = count
+    SideEffect {
+        Log.d(LAB_TAG, "Compose Detail id=${r.id} portions=$portionsShown")
+    }
     var meal by rememberSaveable(r.id) { mutableStateOf("Завтрак") }
     var date by rememberSaveable(r.id) { mutableStateOf(LocalDate.now().toString()) }
     Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 16.dp),

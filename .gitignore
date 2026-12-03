@@ -6,7 +6,11 @@ build/
 # Local configuration file (sdk path, etc)
 local.properties
 
-# Log/OS Files
+# macOS metadata and temporary Office files
+.DS_Store
+~$*
+
+# Logs
 *.log
 
 # Android Studio generated files and folders
@@ -20,9 +24,6 @@ output-metadata.json
 # IntelliJ
 *.iml
 .idea/
-misc.xml
-deploymentTargetDropDown.xml
-render.experimental.xml
 
 # Keystore files
 *.jks
