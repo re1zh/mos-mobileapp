@@ -16,6 +16,7 @@ android {
     buildFeatures { compose = true }
 }
 dependencies {
+    implementation("androidx.work:work-runtime:2.10.1")
     implementation("androidx.room:room-runtime:2.8.4")
     ksp("androidx.room:room-compiler:2.8.4")
     implementation("androidx.navigation:navigation-compose:2.9.5")

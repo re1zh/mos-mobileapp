@@ -75,7 +75,7 @@ internal fun OnlineCatalog(model: OnlineCatalogModel, onOpen: (Int) -> Unit) {
         }
     }
     LaunchedEffect(list, state) {
-        if (state.recipes.isNotEmpty() && state.next != null && !state.loading && state.error == null) {
+        if (state.recipes.isNotEmpty() && state.next != null) {
             snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect { last ->
                 if (last >= state.recipes.lastIndex - 1) model.nextPage()
             }
@@ -91,7 +91,7 @@ internal fun OnlineDetail(id: Int, cached: OnlineRecipe?, model: OnlineCatalogMo
     LaunchedEffect(id, attempt) {
         if (recipe == null) {
             error = null
-            try { recipe = fetchRecipe(id) }
+            try { recipe = model.detail(id) }
             catch (e: CancellationException) { throw e }
             catch (e: Exception) { error = requestError(e) }
         }
@@ -99,7 +99,7 @@ internal fun OnlineDetail(id: Int, cached: OnlineRecipe?, model: OnlineCatalogMo
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(onClick = onBack) { Text("‹  Назад") }
-        val dish = recipe
+        val dish = cached ?: recipe
         if (dish != null) {
             FoodPhoto(dish.imageUrl)
             Text(dish.title, style = MaterialTheme.typography.headlineMedium)

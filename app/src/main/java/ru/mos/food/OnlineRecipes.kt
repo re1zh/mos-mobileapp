@@ -13,6 +13,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -27,13 +29,15 @@ internal data class OnlineRecipe(
     val hasIssue: Boolean = false, val photoPath: String? = null
 )
 
+internal class HttpStatusException(val status: Int) : IOException("HTTP $status")
+
 internal fun <T> readUrl(url: String, read: (java.io.InputStream) -> T): T {
     val connection = URL(url).openConnection() as HttpURLConnection
     try {
         connection.connectTimeout = 8000
         connection.readTimeout = 10000
         val status = connection.responseCode
-        if (status !in 200..299) throw IOException("HTTP $status")
+        if (status !in 200..299) throw HttpStatusException(status)
         return connection.inputStream.use(read)
     } finally {
         connection.disconnect()
@@ -42,13 +46,13 @@ internal fun <T> readUrl(url: String, read: (java.io.InputStream) -> T): T {
 
 private fun JSONArray.strings() = List(length()) { getString(it) }
 
-private fun JSONObject.toRecipe() = OnlineRecipe(
+internal fun JSONObject.toRecipe() = OnlineRecipe(
     getInt("id"), getString("name"), getString("cuisine"),
     getInt("prepTimeMinutes") + getInt("cookTimeMinutes"), getInt("caloriesPerServing"),
     getString("image"), getJSONArray("ingredients").strings(), getJSONArray("instructions").strings()
 )
 
-private suspend fun request(path: String) = withContext(Dispatchers.IO) {
+internal suspend fun request(path: String) = withContext(Dispatchers.IO) {
     readUrl("https://dummyjson.com/recipes$path") {
         JSONObject(it.bufferedReader().readText())
     }
@@ -58,10 +62,9 @@ internal suspend fun fetchRecipe(id: Int) = request("/$id").toRecipe()
 
 internal data class RecipePageState(
     val recipes: List<OnlineRecipe> = emptyList(),
-    val next: Int? = 0,
+    val next: Int? = null,
     val loading: Boolean = false,
     val error: String? = null,
-    val failedOffset: Int = 0
 )
 
 internal class OnlineCatalogModel(application: Application) : AndroidViewModel(application) {
@@ -120,6 +123,18 @@ internal class OnlineCatalogModel(application: Application) : AndroidViewModel(a
     var state by mutableStateOf(RecipePageState())
         private set
     private var job: Job? = null
+    private val catalog = RecipeIssueDatabase.get(application).catalog()
+    private var cachedRecipes = emptyList<OnlineRecipe>()
+    private var visibleCount = 10
+
+    suspend fun detail(id: Int): OnlineRecipe = catalog.find(id)?.recipe() ?: fetchRecipe(id)
+
+    private fun showPage() {
+        state = state.copy(
+            recipes = cachedRecipes.take(visibleCount),
+            next = visibleCount.takeIf { it < cachedRecipes.size }
+        )
+    }
 
     init {
         viewModelScope.launch {
@@ -129,44 +144,42 @@ internal class OnlineCatalogModel(application: Application) : AndroidViewModel(a
                 issueError = "Не удалось прочитать локальные отметки."
             }
         }
+        viewModelScope.launch {
+            catalog.observe().map { rows -> rows.map { it.recipe() } }
+                .flowOn(Dispatchers.Default).collect { recipes ->
+                    cachedRecipes = recipes
+                    state = state.copy(error = null)
+                    showPage()
+                }
+        }
         refresh()
     }
 
     fun refresh() {
-        job?.cancel()
-        load(0)
-    }
-
-    fun retry() {
-        if (!state.loading) load(state.failedOffset)
-    }
-
-    fun nextPage() {
-        if (!state.loading && state.error == null) state.next?.let(::load)
-    }
-
-    private fun load(offset: Int) {
+        if (job?.isActive == true) return
         state = state.copy(loading = true, error = null)
         job = viewModelScope.launch {
             try {
-                val json = request("?limit=10&skip=$offset")
-                val rows = json.getJSONArray("recipes")
-                val page = List(rows.length()) {
-                    rows.getJSONObject(it).toRecipe()
-                }
-                val end = offset + page.size
-                val combined = if (offset == 0) page else state.recipes + page
-                state = RecipePageState(
-                    combined.distinctBy { it.id },
-                    end.takeIf { page.isNotEmpty() && end < json.getInt("total") }
-                )
+                syncCatalog(getApplication())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                state = state.copy(loading = false, failedOffset = offset, error = requestError(e))
+                state = state.copy(error = requestError(e))
+            } finally {
+                state = state.copy(loading = false)
             }
         }
     }
+
+    fun retry() = refresh()
+
+    fun nextPage() {
+        if (visibleCount < cachedRecipes.size) {
+            visibleCount += 10
+            showPage()
+        }
+    }
+
 }
 
 internal fun requestError(e: Exception) = when {

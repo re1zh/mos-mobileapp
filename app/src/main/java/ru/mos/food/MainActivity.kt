@@ -47,6 +47,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CatalogSyncWorker.schedule(applicationContext)
         logActivity("onCreate restored=${savedInstanceState != null}")
         setContent {
             MaterialTheme(colorScheme = lightColorScheme(primary = Color(0xFF246449),

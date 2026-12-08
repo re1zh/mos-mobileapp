@@ -35,8 +35,9 @@ internal interface RecipeIssueDao {
     suspend fun unmark(recipeId: Int)
 }
 
-@Database(entities = [RecipeIssue::class], version = 2, exportSchema = false)
+@Database(entities = [RecipeIssue::class, CatalogEntry::class], version = 3, exportSchema = false)
 internal abstract class RecipeIssueDatabase : RoomDatabase() {
+    abstract fun catalog(): CatalogDao
     abstract fun issues(): RecipeIssueDao
 
     companion object {
@@ -49,6 +50,10 @@ internal abstract class RecipeIssueDatabase : RoomDatabase() {
             ).addMigrations(object : Migration(1, 2) {
                 override fun migrate(db: SupportSQLiteDatabase) {
                     db.execSQL("ALTER TABLE recipe_issues ADD COLUMN photoPath TEXT")
+                }
+            }, object : Migration(2, 3) {
+                override fun migrate(db: SupportSQLiteDatabase) {
+                    db.execSQL("CREATE TABLE catalog_recipes (id INTEGER NOT NULL PRIMARY KEY, position INTEGER NOT NULL, json TEXT NOT NULL)")
                 }
             }).build().also { instance = it }
     }
