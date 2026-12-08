@@ -49,6 +49,7 @@ internal fun OnlineCatalog(model: OnlineCatalogModel, onOpen: (Int) -> Unit) {
         Text("Рецепты DummyJSON", style = MaterialTheme.typography.titleMedium)
         TextButton(onClick = model::refresh, enabled = !state.loading) { Text("Обновить") }
     }
+    model.issueError?.let { Text(it) }
     if (state.loading)
         LinearProgressIndicator(Modifier.fillMaxWidth())
     if (state.error != null) {
@@ -64,6 +65,9 @@ internal fun OnlineCatalog(model: OnlineCatalogModel, onOpen: (Int) -> Unit) {
             OutlinedCard(onClick = { onOpen(recipe.id) }, modifier = Modifier.fillMaxWidth()) {
                 FoodPhoto(recipe.imageUrl)
                 Column(Modifier.padding(14.dp)) {
+                    model.withLocalStatus(recipe)?.let { local ->
+                        if (local.hasIssue) Text("В рецепте ошибка", color = MaterialTheme.colorScheme.error)
+                    }
                     Text(recipe.title, style = MaterialTheme.typography.titleLarge)
                     Text("${recipe.cuisine} · ${recipe.minutes} мин · ${recipe.calories} ккал / порция")
                 }
@@ -80,7 +84,7 @@ internal fun OnlineCatalog(model: OnlineCatalogModel, onOpen: (Int) -> Unit) {
 }
 
 @Composable
-internal fun OnlineDetail(id: Int, cached: OnlineRecipe?, onBack: () -> Unit) {
+internal fun OnlineDetail(id: Int, cached: OnlineRecipe?, model: OnlineCatalogModel, onBack: () -> Unit) {
     var recipe by remember(id) { mutableStateOf(cached) }
     var error by remember(id) { mutableStateOf<String?>(null) }
     var attempt by remember(id) { mutableIntStateOf(0) }
@@ -100,6 +104,22 @@ internal fun OnlineDetail(id: Int, cached: OnlineRecipe?, onBack: () -> Unit) {
             FoodPhoto(dish.imageUrl)
             Text(dish.title, style = MaterialTheme.typography.headlineMedium)
             Text("${dish.cuisine} · ${dish.minutes} мин · ${dish.calories} ккал / порция")
+            val local = model.withLocalStatus(dish)
+            if (local != null) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = local.hasIssue,
+                        onCheckedChange = { model.setIssue(local.id, it) }
+                    )
+                    Text("В рецепте ошибка")
+                }
+                if (local.hasIssue) {
+                    key(local.id) {
+                        IssuePhotoSection(local.photoPath) { uri -> model.attachPhoto(local.id, uri) }
+                    }
+                }
+            }
+            model.issueError?.let { Text(it) }
             Text("Ингредиенты", style = MaterialTheme.typography.titleMedium)
             dish.ingredients.forEach { Text(it) }
             Text("Приготовление", style = MaterialTheme.typography.titleMedium)

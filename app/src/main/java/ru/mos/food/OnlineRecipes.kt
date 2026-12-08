@@ -3,7 +3,12 @@ package ru.mos.food
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.ViewModel
+import android.net.Uri
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import android.app.Application
+import android.database.sqlite.SQLiteException
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -18,7 +23,8 @@ import java.net.URL
 
 internal data class OnlineRecipe(
     val id: Int, val title: String, val cuisine: String, val minutes: Int, val calories: Int,
-    val imageUrl: String, val ingredients: List<String>, val steps: List<String>
+    val imageUrl: String, val ingredients: List<String>, val steps: List<String>,
+    val hasIssue: Boolean = false, val photoPath: String? = null
 )
 
 internal fun <T> readUrl(url: String, read: (java.io.InputStream) -> T): T {
@@ -58,12 +64,73 @@ internal data class RecipePageState(
     val failedOffset: Int = 0
 )
 
-internal class OnlineCatalogModel : ViewModel() {
+internal class OnlineCatalogModel(application: Application) : AndroidViewModel(application) {
+    private val issues = RecipeIssueDatabase.get(application).issues()
+    private val photos = IssuePhotos(application)
+    private val issueWrites = Mutex()
+    private var localIssues by mutableStateOf<Map<Int, RecipeIssue>?>(null)
+    var issueError by mutableStateOf<String?>(null)
+        private set
+
+    fun withLocalStatus(recipe: OnlineRecipe): OnlineRecipe? =
+        localIssues?.let { recipe.copy(hasIssue = recipe.id in it, photoPath = it[recipe.id]?.photoPath) }
+
+    fun setIssue(recipeId: Int, marked: Boolean) {
+        viewModelScope.launch {
+            try {
+                issueWrites.withLock {
+                    if (marked) issues.mark(RecipeIssue(recipeId)) else {
+                        val previous = issues.photoPath(recipeId)
+                        issues.unmark(recipeId)
+                        withContext(Dispatchers.IO) { photos.remove(previous) }
+                    }
+                }
+                issueError = null
+            } catch (e: SQLiteException) {
+                issueError = "Не удалось сохранить отметку."
+            }
+        }
+    }
+
+    fun attachPhoto(recipeId: Int, uri: Uri) {
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    issueWrites.withLock {
+                        val previous = issues.photoPath(recipeId)
+                        val path = photos.copyFrom(uri)
+                        try {
+                            if (issues.attach(recipeId, path) == 0) throw IOException()
+                        } catch (e: Exception) {
+                            photos.remove(path)
+                            throw e
+                        }
+                        photos.remove(previous)
+                    }
+                }
+                issueError = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                issueError = "Не удалось прикрепить фотографию. Выберите изображение ещё раз."
+            }
+        }
+    }
+
     var state by mutableStateOf(RecipePageState())
         private set
     private var job: Job? = null
 
-    init { refresh() }
+    init {
+        viewModelScope.launch {
+            try {
+                issues.observeIssues().collect { rows -> localIssues = rows.associateBy { it.recipeId } }
+            } catch (e: SQLiteException) {
+                issueError = "Не удалось прочитать локальные отметки."
+            }
+        }
+        refresh()
+    }
 
     fun refresh() {
         job?.cancel()

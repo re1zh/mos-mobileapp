@@ -141,7 +141,7 @@ private fun FoodApp(db: DiaryDb) {
             }
             composable("online/{id}", arguments = listOf(navArgument("id") { type = NavType.IntType })) { entry ->
                 val id = requireNotNull(entry.arguments).getInt("id")
-                OnlineDetail(id, online.state.recipes.find { it.id == id }) { nav.popBackStack() }
+                OnlineDetail(id, online.state.recipes.find { it.id == id }, online) { nav.popBackStack() }
             }
             composable("favorites") {
                 Column(screen, verticalArrangement = Arrangement.spacedBy(10.dp)) {
