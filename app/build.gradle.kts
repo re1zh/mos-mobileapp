@@ -8,6 +8,7 @@ android {
     compileSdk { version = release(37) }
     defaultConfig {
         applicationId = "ru.mos.food"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         minSdk = 26
         targetSdk = 37
         versionCode = 1
@@ -16,6 +17,9 @@ android {
     buildFeatures { compose = true }
 }
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test.ext:junit:1.1.5")
+    androidTestImplementation("androidx.test:runner:1.5.2")
     implementation("androidx.work:work-runtime:2.10.1")
     implementation("androidx.room:room-runtime:2.8.4")
     ksp("androidx.room:room-compiler:2.8.4")
