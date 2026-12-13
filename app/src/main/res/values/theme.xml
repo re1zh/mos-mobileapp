@@ -1,0 +1,11 @@
+<resources>
+    <color name="forest">#285943</color>
+    <style name="BaseFoodTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:windowBackground">#FAF7F1</item>
+        <item name="android:statusBarColor">#FAF7F1</item>
+        <item name="android:navigationBarColor">#FFFFFF</item>
+    </style>
+    <style name="AppTheme" parent="BaseFoodTheme"/>
+</resources>

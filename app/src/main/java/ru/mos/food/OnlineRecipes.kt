@@ -124,7 +124,8 @@ internal class OnlineCatalogModel(application: Application) : AndroidViewModel(a
         private set
     private var job: Job? = null
     private val catalog = RecipeIssueDatabase.get(application).catalog()
-    private var cachedRecipes = emptyList<OnlineRecipe>()
+    var cachedRecipes by mutableStateOf(emptyList<OnlineRecipe>())
+        private set
     private var visibleCount = 10
 
     suspend fun detail(id: Int): OnlineRecipe = catalog.find(id)?.recipe() ?: fetchRecipe(id)
@@ -148,7 +149,6 @@ internal class OnlineCatalogModel(application: Application) : AndroidViewModel(a
             catalog.observe().map { rows -> rows.map { it.recipe() } }
                 .flowOn(Dispatchers.Default).collect { recipes ->
                     cachedRecipes = recipes
-                    state = state.copy(error = null)
                     showPage()
                 }
         }

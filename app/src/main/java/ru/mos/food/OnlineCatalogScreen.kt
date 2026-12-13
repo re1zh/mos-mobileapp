@@ -5,17 +5,13 @@ import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -36,51 +32,15 @@ private fun FoodPhoto(url: String) {
         }
     }
     bitmap?.let {
-        Image(it.asImageBitmap(), null, Modifier.fillMaxWidth().height(150.dp), contentScale = ContentScale.Crop)
+        Image(it.asImageBitmap(), null, Modifier.fillMaxWidth().aspectRatio(1.73f).clip(PhotoShape), contentScale = ContentScale.Crop)
     }
 }
 
 @Composable
-internal fun OnlineCatalog(model: OnlineCatalogModel, onOpen: (Int) -> Unit) {
-    val state = model.state
-    val list = rememberLazyListState()
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween) {
-        Text("Рецепты DummyJSON", style = MaterialTheme.typography.titleMedium)
-        TextButton(onClick = model::refresh, enabled = !state.loading) { Text("Обновить") }
-    }
-    model.issueError?.let { Text(it) }
-    if (state.loading)
-        LinearProgressIndicator(Modifier.fillMaxWidth())
-    if (state.error != null) {
-        Text(state.error)
-        OutlinedButton(onClick = model::retry) {
-            Text("Повторить")
-        }
-    } else if (!state.loading && state.recipes.isEmpty()) {
-        Text("Сервер вернул пустой каталог.")
-    }
-    LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(state.recipes, key = { it.id }) { recipe ->
-            OutlinedCard(onClick = { onOpen(recipe.id) }, modifier = Modifier.fillMaxWidth()) {
-                FoodPhoto(recipe.imageUrl)
-                Column(Modifier.padding(14.dp)) {
-                    model.withLocalStatus(recipe)?.let { local ->
-                        if (local.hasIssue) Text("В рецепте ошибка", color = MaterialTheme.colorScheme.error)
-                    }
-                    Text(recipe.title, style = MaterialTheme.typography.titleLarge)
-                    Text("${recipe.cuisine} · ${recipe.minutes} мин · ${recipe.calories} ккал / порция")
-                }
-            }
-        }
-    }
-    LaunchedEffect(list, state) {
-        if (state.recipes.isNotEmpty() && state.next != null) {
-            snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1 }.collect { last ->
-                if (last >= state.recipes.lastIndex - 1) model.nextPage()
-            }
-        }
-    }
+internal fun OnlineCard(dish: OnlineRecipe, model: OnlineCatalogModel, onOpen: () -> Unit) {
+    val status = if (model.withLocalStatus(dish)?.hasIssue == true) " · В рецепте ошибка" else ""
+    DishCard(dish.title, "${dish.minutes} мин   ·   ${dish.cuisine}",
+        "${dish.calories} ккал / порция$status", onOpen) { FoodPhoto(dish.imageUrl) }
 }
 
 @Composable
@@ -96,14 +56,21 @@ internal fun OnlineDetail(id: Int, cached: OnlineRecipe?, model: OnlineCatalogMo
             catch (e: Exception) { error = requestError(e) }
         }
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        TextButton(onClick = onBack) { Text("‹  Назад") }
-        val dish = cached ?: recipe
-        if (dish != null) {
+    val dish = cached ?: recipe
+    Column(Modifier.fillMaxSize().padding(horizontal = 22.dp)) {
+        if (dish == null) {
+            TextButton(onClick = onBack) { Text("‹   Назад") }
+            if (error != null) {
+                Text(error.orEmpty())
+                OutlinedButton(onClick = { attempt++ }) { Text("Повторить") }
+            } else CircularProgressIndicator()
+            return@Column
+        }
+        CookingFlow(dish.title, dish.steps, onBack) {
+            TextButton(onClick = onBack) { Text("‹   Назад") }
             FoodPhoto(dish.imageUrl)
-            Text(dish.title, style = MaterialTheme.typography.headlineMedium)
-            Text("${dish.cuisine} · ${dish.minutes} мин · ${dish.calories} ккал / порция")
+            Heading(dish.title)
+            Text("${dish.cuisine} · ${dish.minutes} мин · ${dish.calories} ккал / порция", color = Clay)
             val local = model.withLocalStatus(dish)
             if (local != null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -121,12 +88,9 @@ internal fun OnlineDetail(id: Int, cached: OnlineRecipe?, model: OnlineCatalogMo
             }
             model.issueError?.let { Text(it) }
             Text("Ингредиенты", style = MaterialTheme.typography.titleMedium)
-            dish.ingredients.forEach { Text(it) }
+            Column { dish.ingredients.forEach { IngredientRow(it) } }
             Text("Приготовление", style = MaterialTheme.typography.titleMedium)
             dish.steps.forEachIndexed { index, step -> Text("${index + 1}. $step") }
-        } else if (error != null) {
-            Text(error.orEmpty())
-            OutlinedButton(onClick = { attempt++ }) { Text("Повторить") }
-        } else CircularProgressIndicator()
+        }
     }
 }
