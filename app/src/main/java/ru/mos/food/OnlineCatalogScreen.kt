@@ -3,15 +3,18 @@ package ru.mos.food
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.layout.onSizeChanged
 import java.io.File
-import androidx.compose.foundation.Image
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Shader
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 
@@ -24,7 +27,7 @@ private fun FoodPhoto(url: String) {
         imageCache ?: RecipeImages(File(context.cacheDir, "recipe-images")).also { imageCache = it }
     }
     var width by remember { mutableIntStateOf(0) }
-    Box(Modifier.fillMaxWidth().aspectRatio(PHOTO_RATIO).clip(PhotoShape)
+    Box(Modifier.fillMaxWidth().aspectRatio(PHOTO_RATIO)
         .onSizeChanged { width = it.width }) {
         if (width > 0) key(url, width) {
             val target = width
@@ -32,8 +35,30 @@ private fun FoodPhoto(url: String) {
                 value = images.load(url, target)
             }
             bitmap?.let {
-                Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Spacer(Modifier.matchParentSize().recipePhoto(it))
             }
+        }
+    }
+}
+
+// Cache the crop transform and draw the rounded bitmap directly, without a clip layer.
+internal fun Modifier.recipePhoto(bitmap: Bitmap) = drawWithCache {
+    val paint = photoPaint(bitmap, size.width, size.height)
+    val radius = PhotoRadius.toPx()
+    onDrawBehind {
+        drawContext.canvas.nativeCanvas.drawRoundRect(0f, 0f, size.width, size.height, radius, radius, paint)
+    }
+}
+
+internal fun photoPaint(bitmap: Bitmap, width: Float, height: Float): Paint {
+    val scale = maxOf(width / bitmap.width, height / bitmap.height)
+    val transform = Matrix().apply {
+        setScale(scale, scale)
+        postTranslate((width - bitmap.width * scale) / 2f, (height - bitmap.height * scale) / 2f)
+    }
+    return Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+        shader = BitmapShader(bitmap, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+            setLocalMatrix(transform)
         }
     }
 }

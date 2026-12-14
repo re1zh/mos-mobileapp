@@ -198,15 +198,19 @@ private fun CatalogScreen(
     val term = query.trim()
     val list = rememberLazyListState()
     val filtered = term.isNotEmpty()
-    val local = recipes.filter { r ->
-        source != "Онлайн" && (category == "Все" || category == r.category) &&
-            (r.title.contains(term, true) || r.ingredients.any { it.name.contains(term, true) })
+    val local = remember(source, category, term) {
+        if (source == "Онлайн") emptyList() else recipes.filter { r ->
+            (category == "Все" || category == r.category) &&
+                (r.title.contains(term, true) || r.ingredients.any { it.name.contains(term, true) })
+        }
     }
     val online = when {
         source == "На устройстве" -> emptyList()
         !filtered -> state.recipes
-        else -> model.cachedRecipes.filter { r ->
-            r.title.contains(term, true) || r.ingredients.any { it.contains(term, true) }
+        else -> remember(model.cachedRecipes, term) {
+            model.cachedRecipes.filter { r ->
+                r.title.contains(term, true) || r.ingredients.any { it.contains(term, true) }
+            }
         }
     }
     LazyColumn(modifier, state = list, verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -240,7 +244,7 @@ private fun CatalogScreen(
         val featured = source == "Все" && !filtered
         if (featured) {
             item { Text("Рецепт дня", fontSize = 24.sp) }
-            item { LocalCard(featuredRecipe, openLocal) }
+            item(contentType = "local") { LocalCard(featuredRecipe, openLocal) }
         }
         if (source != "На устройстве") {
             item {
@@ -257,7 +261,7 @@ private fun CatalogScreen(
                     Text(if (filtered) "Совпадений в сети нет." else "Сервер вернул пустой каталог.")
                 }
             }
-            items(online, key = { "online-${it.id}" }) { dish ->
+            items(online, key = { "online-${it.id}" }, contentType = { "online" }) { dish ->
                 OnlineCard(dish, model) { openOnline(dish.id) }
             }
             if (!filtered && state.next != null) {
@@ -267,7 +271,7 @@ private fun CatalogScreen(
         val remaining = if (featured) local - featuredRecipe else local
         if (remaining.isNotEmpty()) {
             item { Text("На устройстве", fontSize = 22.sp) }
-            items(remaining, key = { it.id }) { LocalCard(it, openLocal) }
+            items(remaining, key = { it.id }, contentType = { "local" }) { LocalCard(it, openLocal) }
         } else if (source == "На устройстве") {
             item { Text("Подходящих рецептов нет.") }
         }

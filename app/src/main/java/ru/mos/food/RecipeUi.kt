@@ -21,7 +21,8 @@ internal val Cream = Color(0xFFFAF7F1)
 internal val Sage = Color(0xFFE5EBDD)
 internal val Clay = Color(0xFFA64832)
 internal val Muted = Color(0xFF59655A)
-internal val PhotoShape = RoundedCornerShape(16.dp)
+internal val PhotoRadius = 16.dp
+internal val PhotoShape = RoundedCornerShape(PhotoRadius)
 
 @Composable
 internal fun DishCard(
