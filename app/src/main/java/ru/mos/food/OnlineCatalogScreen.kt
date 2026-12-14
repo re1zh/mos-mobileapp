@@ -18,13 +18,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 
-private var imageCache: RecipeImages? = null
+@Volatile private var imageCache: RecipeImages? = null
 
 @Composable
 private fun FoodPhoto(url: String) {
     val context = LocalContext.current.applicationContext
     val images = remember(context) {
-        imageCache ?: RecipeImages(File(context.cacheDir, "recipe-images")).also { imageCache = it }
+        imageCache ?: RecipeImages({ File(context.cacheDir, "recipe-images") }).also { imageCache = it }
     }
     var width by remember { mutableIntStateOf(0) }
     Box(Modifier.fillMaxWidth().aspectRatio(PHOTO_RATIO)

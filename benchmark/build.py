@@ -10,7 +10,8 @@ import json
 root = Path(__file__).resolve().parent
 repo = root.parent
 ref = sys.argv[1] if len(sys.argv)>1 else (root/"baseline.txt").read_text().strip()
-sha = sp.check_output(["git","rev-parse","--verify",ref+"^{commit}"],cwd=repo,text=True).strip()
+from revision import revision, package
+sha = revision(root, ref)
 out = root/"build"/sha
 out.mkdir(parents=True,exist_ok=True)
 env = os.environ.copy()
@@ -20,10 +21,14 @@ env.setdefault("ANDROID_USER_HOME",str(root/"build"/"android"))
 Path(env["ANDROID_USER_HOME"]).mkdir(exist_ok=True,parents=True)
 with tempfile.TemporaryDirectory() as work:
     src=Path(work)
-    with sp.Popen(["git","archive",sha,"app","build.gradle.kts","gradle","gradlew","settings.gradle.kts","gradle.properties"],stdout=sp.PIPE,cwd=repo) as archive:
+    with sp.Popen(["git","archive","HEAD" if ref=="worktree" else sha,"app","build.gradle.kts","gradle","gradlew","settings.gradle.kts","gradle.properties"],stdout=sp.PIPE,cwd=repo) as archive:
         sp.run(["tar","-xf","-"],stdin=archive.stdout,cwd=src,check=True)
         assert archive.wait()==0
     main=src/"app/src/main"
+    if ref=="worktree":
+        shutil.rmtree(main)
+        shutil.copytree(repo/"app/src/main",main)
+        shutil.copyfile(repo/"app/build.gradle.kts",src/"app/build.gradle.kts")
     kt=main/"java/ru/mos/food"
     def change(file,old,new):
         text=file.read_text()
@@ -31,7 +36,7 @@ with tempfile.TemporaryDirectory() as work:
             raise RuntimeError(f"Check instrumentation for {file.name}: {old}")
         file.write_text(text.replace(old,new))
     gradle=src/"app/build.gradle.kts"
-    change(gradle,'applicationId = "ru.mos.food"','applicationId = "ru.mos.food.perf"')
+    change(gradle,'applicationId = "ru.mos.food"',f'applicationId = "{package(sha)}"')
     change(gradle,'    buildFeatures {','''    buildTypes {
         getByName("release") {
             signingConfig = signingConfigs.getByName("debug")
@@ -66,7 +71,19 @@ with tempfile.TemporaryDirectory() as work:
         dao.replace(entries)
         Probe.event("room", (System.nanoTime() - roomStart) / 1e6)""")
     activity=kt/"MainActivity.kt"
-    change(activity,"CatalogSyncWorker.schedule(applicationContext)", "Probe.attach(this, db)")
+    change(activity,"super.onCreate(savedInstanceState)", """super.onCreate(savedInstanceState)
+        Probe.attach(this)""")
+    registration = kt/"CatalogRegistration.kt"
+    change(registration if registration.exists() else activity,"CatalogSyncWorker.schedule(applicationContext)", "Probe.schedule(applicationContext)")
+    change(activity,'}\n    }\n\n    override fun onStart()', '}\n        Probe.event("created")\n    }\n\n    override fun onStart()')
+    diary=kt/"DiaryDb.kt"
+    change(diary, 'fun favorites() = readableDatabase', 'fun favorites() = Probe.measure("favoritesRead") { readableDatabase')
+    change(diary, '    fun setFavorite(', '    }\n    fun setFavorite(')
+    database=kt/"RecipeIssueDatabase.kt"
+    change(database, 'instance ?: Room.databaseBuilder(', 'instance ?: Probe.measure("roomBuild") { Room.databaseBuilder(')
+    change(database, '}).build().also { instance = it }', '}).addCallback(object : RoomDatabase.Callback() {\n                override fun onOpen(db: SupportSQLiteDatabase) { Probe.event("roomOpen") }\n            }).build().also { instance = it } }')
+    change(kt/"OnlineRecipes.kt", "cachedRecipes = recipes", 'Probe.event("flow", recipes.size)\n                    cachedRecipes = recipes')
+    change(kt/"OnlineRecipes.kt", "val start = System.nanoTime()", 'Probe.event("refresh")\n                val start = System.nanoTime()')
     change(activity,"    Scaffold(bottomBar",'''    Probe.Controls(nav, online)
     Scaffold(bottomBar''')
     change(activity,'    val filtered = term.isNotEmpty()', '''    SideEffect {
@@ -90,5 +107,10 @@ with tempfile.TemporaryDirectory() as work:
     change(card,'            Heading(dish.title)', '''            Heading(dish.title)
             Probe.drawn("detail", dish.id, dish.ingredients.size)''')
     sp.run(["./gradlew","--max-workers=2","-Pkotlin.compiler.execution.strategy=in-process","-Dorg.gradle.jvmargs=-Xmx1280m -XX:MaxMetaspaceSize=768m",*sys.argv[2:],":app:assembleRelease"],cwd=src,env=env,check=True)
+    if sha!=revision(root, ref):
+        raise RuntimeError("Source changed during build")
+    for manifest in (src/"app/build/intermediates/merged_manifests").rglob("AndroidManifest.xml"):
+        shutil.copyfile(manifest,out/"merged.xml")
+        break
     shutil.copyfile(src/"app/build/outputs/apk/release/app-release.apk",out/"app.apk")
     print(out/"app.apk")

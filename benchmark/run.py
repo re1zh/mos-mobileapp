@@ -13,8 +13,7 @@ import time
 from fixtures import ROOT, freeze
 from export import export, frame_p95
 
-PKG = "ru.mos.food.perf"
-COMPONENT = PKG + "/ru.mos.food.MainActivity"
+from revision import revision, package
 ADB = os.environ.get("ADB", str(Path.home()/"Library/Android/sdk/platform-tools/adb"))
 parser = argparse.ArgumentParser()
 parser.add_argument("--ref", default=(ROOT/"baseline.txt").read_text().strip())
@@ -22,9 +21,24 @@ parser.add_argument("--serial", default="emulator-5554")
 parser.add_argument("--repeat", type=int, default=1, choices=range(1,11))
 parser.add_argument("--only", nargs="+", choices=["launch","actions","scroll","offline"], default=["launch","actions","scroll","offline"])
 parser.add_argument("--trace", action="store_true")
+parser.add_argument("--startup",action="store_true",help="Include production WorkManager scheduling")
+parser.add_argument("--strict",action="store_true",help="Diagnose main-thread I/O (exclude from series)")
+parser.add_argument("--verify-startup",action="store_true",help="Extra cached and background checks outside the series")
+parser.add_argument("--pair",help="Other revision for alternating paired runs")
+parser.add_argument("--installed",action="store_true",help="Reuse matching installed APKs")
 args = parser.parse_args()
-sha = sp.check_output(["git","rev-parse","--verify",args.ref+"^{commit}"],cwd=ROOT,text=True).strip()
-apk = ROOT/"build"/sha/"app.apk"
+if args.verify_startup and (not args.startup or args.pair):
+    parser.error("--verify-startup requires --startup and a single version")
+
+def select(ref):
+    global sha,apk,PKG,COMPONENT
+    sha=revision(ROOT,ref)
+    apk=ROOT/"build"/sha/"app.apk"
+    PKG=package(sha)
+    COMPONENT=PKG+"/ru.mos.food.MainActivity"
+    if not apk.is_file():
+        raise FileNotFoundError(apk)
+
 adb = [ADB, "-s", args.serial]
 
 def cmd(*parts, timeout=60):
@@ -40,7 +54,9 @@ def launch(mode, cold=True):
     if cold:
         shell("am","force-stop",PKG)
     requests.clear()
-    text=shell("cat /proc/uptime && am start -W -n "+COMPONENT+" --es bench "+mode)
+    text=shell("cat /proc/uptime && am start -W -n "+COMPONENT+" --es bench "+mode+
+               (" --ez startup true" if args.startup else "")+
+               (" --ez strict true" if args.strict else ""))
     (folder/(mode+".txt")).write_text(text+"\n")
     expected={"warm":"WARM","hot":"HOT"}.get(mode,"COLD")
     if "LaunchState: "+expected not in text or "Status: ok" not in text:
@@ -78,7 +94,7 @@ def elapsed(start, name):
 def run():
     if shell("pm","clear",PKG)!="Success":
         raise RuntimeError("Cannot reset benchmark state")
-    t,_=launch("seed")
+    t,initial=launch("seed")
     sync=wait("sync",t)
     assert sync[1][0]=="50"
     wait("done",t)
@@ -86,21 +102,34 @@ def run():
     save("first-http.json",requests)
     values[5]=(sync[0]-t)/1e6
     values[7]=sum(path.startswith("/recipes") for _,path,_ in requests)
+    startup={"clean_ms":initial,"clean_card_ms":elapsed(t,"catalog")}
+    if args.startup:
+        assert wait("workers",t)[1][0]=="1"
+    if "actions" in args.only or "launch" in args.only:
+        t,_=launch("prepare")
+        wait("prepared",t)
+        wait("sync",t)
     if "launch" in args.only:
         t,values[1]=launch("finish")
         values[2]=elapsed(t,"catalog")
+        startup["cached_photo_ms"]=elapsed(t,"image")
+        if args.startup:
+            assert wait("workers",t)[1][0]=="1"
         pid=shell("pidof",PKG)
-        time.sleep(2.2)
+        time.sleep(1.7)
         t,values[3]=launch("warm",False)
         wait("create",t)
         assert pid and pid==shell("pidof",PKG)
         wait("sync",t)
+        if args.startup:
+            assert wait("workers",t)[1][0]=="1"
         shell("input","keyevent","KEYCODE_HOME")
         time.sleep(5)
         t,values[4]=launch("hot",False)
         assert pid==shell("pidof",PKG)
         time.sleep(0.4)
         assert not any(e[0]>=t and e[1]=="create" for e in events)
+    save("startup.json",startup)
     if "actions" in args.only:
         t,_=launch("actions")
         returned=wait("returned",t)[0]
@@ -178,6 +207,39 @@ def run():
         t,_=launch("restore")
         assert wait("sync",t)[1][0]=="50"
 
+    if args.verify_startup:
+        verify_startup()
+
+def verify_startup():
+    # Keep the first JSON response on the host until the cached card is submitted.
+    server.gate_timeout=False
+    server.release_catalog.clear()
+    try:
+        t,_=launch("check")
+        cached=elapsed(t,"catalog")
+        assert not server.gate_timeout and not any(p.startswith("/recipes") for _,p,_ in requests)
+    finally:
+        server.release_catalog.set()
+    assert wait("sync",t)[1][0]=="50"
+    assert wait("workers",t)[1]==["1"]
+    # Verify the periodic registration independently of a one-time run of the same worker.
+    jobs=shell("dumpsys","jobscheduler",PKG)
+    lines=[line for line in jobs.splitlines() if line.strip().startswith("JOB ")
+           and "CatalogSyncWorker" in line and PKG+"/" in line]
+    if len(lines)!=1:
+        raise RuntimeError(f"Expected one scheduled catalog job: {lines}")
+    requests.clear()
+    shell("input","keyevent","KEYCODE_HOME")
+    since=wait("backgroundStart",t)[0]
+    assert wait("backgroundDone",since,30)[1]==["SUCCEEDED"]
+    foreground=shell("dumpsys activity activities | grep -E 'ResumedActivity|mCurrentFocus'")
+    assert foreground and PKG not in foreground
+    assert sum(p.startswith("/recipes") for _,p,_ in requests)==5
+    assert not any(t>=since and k=="create" for t,k,_ in events)
+    save("background.json",dict(cached_card_ms=cached,periodic=lines[0].strip(),
+                                one_time="SUCCEEDED",requests=requests,rows=wait("writes",since)[1]))
+    print("Verified cached card before response and one-time worker after onStop",flush=True)
+
 def experiment():
     global folder,events,values
     folder=ROOT/"runs"/(time.strftime("%Y%m%d-%H%M%S")+"-"+sha[:7])
@@ -187,7 +249,7 @@ def experiment():
     save("environment.json",dict(commit=sha,apk=hashlib.sha256(apk.read_bytes()).hexdigest(),
         fixtures=hashlib.sha256((ROOT/"sha256.json").read_bytes()).hexdigest(),serial=args.serial,
         device=shell("getprop ro.build.fingerprint; wm size; wm density; nproc; head -1 /proc/meminfo; dumpsys display | grep renderFrameRate | sed -n '1p' | cut -c1-172"),
-        trace=args.trace,selected=args.only))
+        trace=args.trace,selected=args.only,verify=args.verify_startup,startup=args.startup,strict=args.strict,package=PKG))
     proc=sp.Popen(adb+["logcat","-T","1","-v","raw","-s","FoodBench:I"],text=True,stdout=sp.PIPE)
     thread=threading.Thread(target=logcat,args=(proc,events,folder/"events.txt"),daemon=True)
     thread.start()
@@ -220,22 +282,37 @@ if __name__=="__main__":
         parser.error("Run without -O to keep validation enabled")
     freeze()
     from replay import start, PORT, recipes
-    assert apk.is_file(), "Build the benchmark APK first"
+    select(args.ref)
     assert int(shell("getprop","ro.build.version.sdk"))>=31
     endpoint="tcp:"+str(PORT)
     server=start()
     requests=server.requests
     cmd("reverse","--no-rebind",endpoint,endpoint)
     try:
-        print(cmd("install","-r",str(apk),timeout=180),flush=True)
-        compiled=cmd("shell","cmd","package","compile","-m","speed","-f",PKG,timeout=180)
-        if "Success" not in compiled:
-            raise RuntimeError(compiled)
-        runs=[]
-        for _ in range(args.repeat):
-            experiment()
-            runs.append(folder)
-            export(runs,runs[0]/"series.csv")
+        refs=[args.ref]+([args.pair] if args.pair else [])
+        series={}
+        for ref in refs:
+            select(ref)
+            if sha in series:
+                raise ValueError("Identical revisions")
+            series[sha]=[]
+            if args.installed:
+                path=shell("pm","path",PKG).split("package:")[-1]
+                assert path.startswith("/data/app/") and path.endswith(".apk")
+                assert shell("sha256sum",path).split()[0]==hashlib.sha256(apk.read_bytes()).hexdigest()
+            else:
+                print(cmd("install","-r",str(apk),timeout=180),flush=True)
+                compiled=cmd("shell","cmd","package","compile","-m","speed","-f",PKG,timeout=180)
+                if "Success" not in compiled:
+                    raise RuntimeError(compiled)
+        for i in range(args.repeat):
+            for ref in (refs if i%2==0 else refs[::-1]):
+                select(ref)
+                runs=series[sha]
+                print("Run",i+1,ref,flush=True)
+                experiment()
+                runs.append(folder)
+                export(runs,runs[0]/"series.csv")
     finally:
         cmd("reverse","--remove",endpoint)
         server.shutdown()

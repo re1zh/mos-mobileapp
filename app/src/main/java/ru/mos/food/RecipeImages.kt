@@ -18,10 +18,14 @@ internal const val PHOTO_RATIO = 1.73f
 
 /** Only public catalog images. User attachments are managed separately. */
 internal class RecipeImages(
-    private val directory: File,
+    directoryProvider: () -> File,
     private val diskLimit: Long = 32L * 1024 * 1024,
     private val fetch: (String) -> ByteArray = { url -> readUrl(url) { it.readBytes() } }
 ) {
+    constructor(directory: File, diskLimit: Long = 32L * 1024 * 1024,
+                fetch: (String) -> ByteArray) : this({ directory }, diskLimit, fetch)
+
+    private val directory by lazy(directoryProvider)
     private data class Key(val url: String, val width: Int)
     private data class Entry(val bitmap: Bitmap, val stored: Long)
 

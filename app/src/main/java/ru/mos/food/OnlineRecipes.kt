@@ -68,8 +68,9 @@ internal data class RecipePageState(
 )
 
 internal class OnlineCatalogModel(application: Application) : AndroidViewModel(application) {
-    private val issues = RecipeIssueDatabase.get(application).issues()
-    private val photos = IssuePhotos(application)
+    private val database = RecipeIssueDatabase.get(application)
+    private val issues = database.issues()
+    private val photos by lazy { IssuePhotos(application) }
     private val issueWrites = Mutex()
     private var localIssues by mutableStateOf<Map<Int, RecipeIssue>?>(null)
     var issueError by mutableStateOf<String?>(null)
@@ -120,10 +121,10 @@ internal class OnlineCatalogModel(application: Application) : AndroidViewModel(a
         }
     }
 
-    var state by mutableStateOf(RecipePageState())
+    var state by mutableStateOf(RecipePageState(loading = true))
         private set
     private var job: Job? = null
-    private val catalog = RecipeIssueDatabase.get(application).catalog()
+    private val catalog = database.catalog()
     var cachedRecipes by mutableStateOf(emptyList<OnlineRecipe>())
         private set
     private var visibleCount = 10
@@ -152,6 +153,7 @@ internal class OnlineCatalogModel(application: Application) : AndroidViewModel(a
                     showPage()
                 }
         }
+        // A fresh install has no rows. Waiting for the first emission delays its request.
         refresh()
     }
 

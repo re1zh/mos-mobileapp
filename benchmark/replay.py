@@ -3,7 +3,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from urllib.parse import urlparse, parse_qs
 from fixtures import DATA
-from threading import Thread
+from threading import Thread, Event
 import time
 
 PORT = 18761
@@ -25,6 +25,8 @@ class Handler(BaseHTTPRequestHandler):
             content = images[path.path]
             mime = "image/webp"
         elif path.path == "/recipes":
+            if not self.server.release_catalog.wait(timeout=6):
+                self.server.gate_timeout = True
             params = parse_qs(path.query)
             offset = int(params.get("skip", ["0"])[0])
             limit = int(params.get("limit", ["10"])[0]) or len(recipes)
@@ -46,5 +48,8 @@ def start():
     server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     server.requests = []
     server.offline = False
+    server.release_catalog = Event()
+    server.release_catalog.set()
+    server.gate_timeout = False
     Thread(target=server.serve_forever, daemon=True).start()
     return server

@@ -47,16 +47,48 @@ internal object Probe {
         Trace.endSection()
     }
 
-    fun attach(owner: MainActivity, db: DiaryDb) {
+    var startup = false
+    fun <T> measure(label: String, block: () -> T): T {
+        val start = System.nanoTime()
+        Trace.beginSection("FoodBench/$label")
+        try { return block() } finally {
+            Trace.endSection()
+            event(label, (System.nanoTime() - start) / 1e6, Thread.currentThread().name)
+        }
+    }
+
+    fun schedule(context: android.content.Context) {
+        if (startup) measure("schedule") { CatalogSyncWorker.schedule(context) }
+    }
+
+    fun attach(owner: MainActivity) {
         activity = owner
+        startup = owner.intent.getBooleanExtra("startup", false)
+        if (owner.intent.getBooleanExtra("strict", false)) {
+            android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder()
+                .detectDiskReads().detectDiskWrites().detectNetwork().penaltyListener(
+                    java.util.concurrent.Executor { it.run() }
+                ) { v -> Log.i("FoodBench", "Strict " + Log.getStackTraceString(v)) }.build())
+        }
         mode = owner.intent.getStringExtra("bench") ?: "idle"
         event("create", mode, Process.getStartElapsedRealtime())
-        if (mode == "scroll") owner.window.addOnFrameMetricsAvailableListener(listener, handler)
-        if (mode == "seed") {
-            val day = LocalDate.now().toString()
-            if (db.entries(day).isEmpty()) repeat(20) { db.add(day, Entry(1, 1, "Завтрак")) }
-            db.setFavorite(1, false)
+        if (mode == "check") {
+            owner.lifecycle.addObserver(object : androidx.lifecycle.DefaultLifecycleObserver {
+                override fun onStop(owner: androidx.lifecycle.LifecycleOwner) {
+                    owner.lifecycle.removeObserver(this)
+                    val context = activity.applicationContext
+                    CoroutineScope(Dispatchers.IO).launch {
+                        val wm = androidx.work.WorkManager.getInstance(context)
+                        val work = androidx.work.OneTimeWorkRequestBuilder<CatalogSyncWorker>().build()
+                        event("backgroundStart")
+                        wm.enqueue(work).result.get()
+                        val info = wm.getWorkInfoByIdFlow(work.id).first { it?.state?.isFinished == true }
+                        event("backgroundDone", requireNotNull(info).state)
+                    }
+                }
+            })
         }
+        if (mode == "scroll") owner.window.addOnFrameMetricsAvailableListener(listener, handler)
     }
 
     @Composable fun drawn(name: String, vararg fields: Any) {
@@ -98,9 +130,32 @@ internal object Probe {
     }
 
     @Composable fun Controls(nav: NavHostController, model: OnlineCatalogModel) {
+        drawn("firstFrame")
         LaunchedEffect(Unit) {
+            if (mode == "prepare") {
+                withContext(Dispatchers.IO) {
+                    DiaryDb(activity.applicationContext).use { db ->
+                        val day = LocalDate.now().toString()
+                        if (db.entries(day).isEmpty()) repeat(20) { db.add(day, Entry(1, 1, "Завтрак")) }
+                        db.setFavorite(1, false)
+                    }
+                }
+                event("prepared")
+                return@LaunchedEffect
+            }
+            if (startup && mode in listOf("seed","finish","warm","restore","check")) {
+                launch {
+                    snapshotFlow { model.cachedRecipes.size == 50 }.first { it }
+                    val count = withContext(Dispatchers.IO) {
+                        androidx.work.WorkManager.getInstance(activity.applicationContext)
+                            .getWorkInfosForUniqueWork("catalog-sync").get().count { !it.state.isFinished }
+                    }
+                    event("workers", count)
+                }
+            }
             if (mode == "finish") {
-                delay(1800)
+                snapshotFlow { model.cachedRecipes.size == 50 && !model.state.loading }.first { it }
+                delay(1400)
                 activity.finish()
                 return@LaunchedEffect
             }
