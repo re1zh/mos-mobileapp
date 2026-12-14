@@ -96,13 +96,66 @@ class RecipeDaoTest {
         assertEquals("a.img", issues.photoPath(7))
     }
 
-    @Test fun duplicateIdRollsBackEntireReplacement() = runBlocking {
+    @Test fun duplicateIdIsRejectedBeforeWriting() = runBlocking {
         catalog.insert(listOf(first))
         try {
             catalog.replace(listOf(second, second.copy(position = 2)))
-            fail("Ожидался конфликт первичного ключа")
-        } catch (_: SQLiteConstraintException) {
+            fail("Ожидался отказ из-за повторяющегося идентификатора")
+        } catch (_: IllegalArgumentException) {
             assertEquals(listOf(first), catalog.observe().first())
+        }
+    }
+
+    private fun forbid(operation: String) {
+        db.openHelper.writableDatabase.execSQL(
+            "CREATE TRIGGER forbid_$operation BEFORE $operation ON catalog_recipes " +
+                "BEGIN SELECT RAISE(ABORT, 'unexpected $operation'); END"
+        )
+    }
+
+    @Test fun identicalSnapshotPerformsNoWrites() = runBlocking {
+        val rows = List(50) { first.copy(id = it + 1, position = it) }
+        assertEquals(CatalogChanges(50, 0, 0), catalog.replace(rows))
+        listOf("INSERT", "UPDATE", "DELETE").forEach(::forbid)
+        assertEquals(CatalogChanges(0, 0, 0), catalog.replace(rows))
+        assertEquals(rows, catalog.observe().first())
+    }
+
+    @Test fun mixedChangesPreserveLocalDataAndUnmodifiedRows() = runBlocking {
+        val third = first.copy(id = 9, position = 2)
+        catalog.insert(listOf(first, second, third))
+        issues.mark(RecipeIssue(first.id, "first.img"))
+        issues.mark(RecipeIssue(second.id, "second.img"))
+        val next = listOf(first.copy(json = """{"name":"В"}"""), second.copy(id = 12), third)
+        assertEquals(CatalogChanges(1, 1, 1), catalog.replace(next))
+        assertEquals(next, catalog.observe().first())
+        assertNull(catalog.find(second.id))
+        assertEquals("first.img", issues.photoPath(first.id))
+        assertEquals("second.img", issues.photoPath(second.id))
+    }
+
+    @Test fun reorderUpdatesOnlyMovedRows() = runBlocking {
+        catalog.insert(listOf(first, second))
+        val next = listOf(second.copy(position = 0), first.copy(position = 1))
+        assertEquals(CatalogChanges(0, 2, 0), catalog.replace(next))
+        assertEquals(next, catalog.observe().first())
+    }
+
+    @Test fun emptySnapshotDeletesOnce() = runBlocking {
+        catalog.insert(listOf(first, second))
+        assertEquals(CatalogChanges(0, 0, 2), catalog.replace(emptyList()))
+        assertEquals(CatalogChanges(0, 0, 0), catalog.replace(emptyList()))
+    }
+
+    @Test fun failedInsertRollsBackEarlierDeleteAndUpdate() = runBlocking {
+        val original = listOf(first, second)
+        catalog.insert(original)
+        forbid("INSERT")
+        try {
+            catalog.replace(listOf(first.copy(json = "{}"), second.copy(id = 99)))
+            fail("Ожидалась ошибка вставки")
+        } catch (_: SQLiteConstraintException) {
+            assertEquals(original, catalog.observe().first())
         }
     }
 }

@@ -3,11 +3,13 @@ package ru.mos.food
 import android.content.Context
 import android.util.Log
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Entity
 import androidx.room.Insert
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Transaction
+import androidx.room.Update
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -36,6 +38,10 @@ internal data class CatalogEntry(
     fun recipe() = JSONObject(json).toRecipe()
 }
 
+internal data class CatalogChanges(val inserted: Int, val updated: Int, val deleted: Int) {
+    val total: Int get() = inserted + updated + deleted
+}
+
 @Dao
 internal abstract class CatalogDao {
     @Query("SELECT * FROM catalog_recipes ORDER BY position")
@@ -44,16 +50,35 @@ internal abstract class CatalogDao {
     @Query("SELECT * FROM catalog_recipes WHERE id = :id")
     abstract suspend fun find(id: Int): CatalogEntry?
 
-    @Query("DELETE FROM catalog_recipes")
-    abstract suspend fun clear()
+    @Query("SELECT * FROM catalog_recipes")
+    protected abstract suspend fun snapshot(): List<CatalogEntry>
 
     @Insert
     abstract suspend fun insert(rows: List<CatalogEntry>)
 
+    @Update
+    protected abstract suspend fun update(rows: List<CatalogEntry>): Int
+
+    @Delete
+    protected abstract suspend fun delete(rows: List<CatalogEntry>): Int
+
+    // Only a complete server snapshot can establish which IDs have disappeared.
     @Transaction
-    open suspend fun replace(rows: List<CatalogEntry>) {
-        clear()
-        insert(rows)
+    open suspend fun replace(rows: List<CatalogEntry>): CatalogChanges {
+        val remaining = snapshot().associateByTo(HashMap()) { it.id }
+        val added = mutableListOf<CatalogEntry>()
+        val changed = mutableListOf<CatalogEntry>()
+        val seen = HashSet<Int>()
+        for (row in rows) {
+            require(seen.add(row.id)) { "Duplicate catalog ID: ${row.id}" }
+            val previous = remaining.remove(row.id)
+            if (previous == null) added.add(row)
+            else if (previous != row) changed.add(row)
+        }
+        val deleted = if (remaining.isEmpty()) 0 else delete(remaining.values.toList())
+        val updated = if (changed.isEmpty()) 0 else update(changed)
+        if (added.isNotEmpty()) insert(added)
+        return CatalogChanges(added.size, updated, deleted)
     }
 }
 
@@ -63,11 +88,18 @@ internal suspend fun syncCatalog(context: Context): Int = withContext(Dispatcher
     syncLock.withLock {
         val entries = mutableListOf<CatalogEntry>()
         val seen = mutableSetOf<Int>()
+        var expectedTotal: Int? = null
         do {
             val page = request("?limit=10&skip=${entries.size}")
             val rows = page.getJSONArray("recipes")
             val total = page.getInt("total")
-            if (total < 0 || (rows.length() == 0 && entries.size < total)) {
+            if (expectedTotal != null && total != expectedTotal) {
+                throw IOException("Catalog size changed during sync")
+            }
+            expectedTotal = total
+            if (total < 0 || page.getInt("skip") != entries.size ||
+                rows.length() > total - entries.size ||
+                (rows.length() == 0 && entries.size < total)) {
                 throw IOException("Incomplete catalog")
             }
             for (index in 0 until rows.length()) {

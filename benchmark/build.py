@@ -49,10 +49,22 @@ with tempfile.TemporaryDirectory() as work:
     change(kt/"OnlineRecipes.kt","syncCatalog(getApplication())","""val start = System.nanoTime()
                 val count = syncCatalog(getApplication())
                 Probe.event("sync", count, (System.nanoTime() - start) / 1e6)""")
-    change(kt/"CatalogSync.kt","        clear()\n        insert(rows)",'''        val deleted = clear()
+    catalog=kt/"CatalogSync.kt"
+    if "return CatalogChanges(" in catalog.read_text():
+        change(catalog, "        return CatalogChanges(added.size, updated, deleted)", """
+        val changes = CatalogChanges(added.size, updated, deleted)
+        Probe.event("writes", changes.total, changes.inserted, changes.updated, changes.deleted)
+        return changes""")
+    else:
+        change(kt/"CatalogSync.kt","        clear()\n        insert(rows)",'''        val deleted = clear()
         insert(rows)
         Probe.event("writes", deleted + rows.size)''')
-    change(kt/"CatalogSync.kt","abstract suspend fun clear()","abstract suspend fun clear(): Int")
+        change(kt/"CatalogSync.kt","abstract suspend fun clear()","abstract suspend fun clear(): Int")
+    change(catalog, "        RecipeIssueDatabase.get(context).catalog().replace(entries)", """
+        val dao = RecipeIssueDatabase.get(context).catalog()
+        val roomStart = System.nanoTime()
+        dao.replace(entries)
+        Probe.event("room", (System.nanoTime() - roomStart) / 1e6)""")
     activity=kt/"MainActivity.kt"
     change(activity,"CatalogSyncWorker.schedule(applicationContext)", "Probe.attach(this, db)")
     change(activity,"    Scaffold(bottomBar",'''    Probe.Controls(nav, online)

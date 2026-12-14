@@ -124,7 +124,18 @@ def run():
         refreshed=wait("sync",manual)[1]
         assert refreshed[0]=="50"
         values[18]=float(refreshed[1])
-        values[19]=int(wait("writes",manual)[1][0])
+        stamp,fields=wait("writes",manual)
+        values[19]=int(fields[0])
+        details={"affected": values[19]}
+        if len(fields)==4:
+            inserted,updated,deleted=map(int,fields[1:])
+            assert values[19]==inserted+updated+deleted
+            details.update(inserted=inserted,updated=updated,deleted=deleted)
+        for ts,kind,data in list(events):
+            if ts>=stamp and kind=="room":
+                details["room_ms"]=float(data[0])
+                break
+        save("manual-room.json",details)
         values[20]=elapsed(wait("toggle",t)[0],"favorite")
         day=wait("day",t)[0]
         stamp,fields=wait("diary",day)
