@@ -1,8 +1,8 @@
 package ru.mos.food
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.util.LruCache
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.layout.onSizeChanged
+import java.io.File
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -14,25 +14,27 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.IOException
 
-private val pictures = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
-    override fun sizeOf(key: String, value: Bitmap) = value.byteCount
-}
+private var imageCache: RecipeImages? = null
 
 @Composable
 private fun FoodPhoto(url: String) {
-    val bitmap by produceState<Bitmap?>(pictures.get(url), url) {
-        value = pictures.get(url) ?: withContext(Dispatchers.IO) {
-            try {
-                readUrl(url) { BitmapFactory.decodeStream(it) }?.also { pictures.put(url, it) }
-            } catch (_: IOException) { null }
-        }
+    val context = LocalContext.current.applicationContext
+    val images = remember(context) {
+        imageCache ?: RecipeImages(File(context.cacheDir, "recipe-images")).also { imageCache = it }
     }
-    bitmap?.let {
-        Image(it.asImageBitmap(), null, Modifier.fillMaxWidth().aspectRatio(1.73f).clip(PhotoShape), contentScale = ContentScale.Crop)
+    var width by remember { mutableIntStateOf(0) }
+    Box(Modifier.fillMaxWidth().aspectRatio(PHOTO_RATIO).clip(PhotoShape)
+        .onSizeChanged { width = it.width }) {
+        if (width > 0) key(url, width) {
+            val target = width
+            val bitmap by produceState(images.cached(url, target)) {
+                value = images.load(url, target)
+            }
+            bitmap?.let {
+                Image(it.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            }
+        }
     }
 }
 
